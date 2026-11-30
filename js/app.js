@@ -22,7 +22,7 @@ const S = {
   cur: { pid: null, project: undefined, products: [], orders: [], unsubs: [], denied: false },
   ui: {
     overviewSeg: 'reg', sort: 'time-asc', fieldsSeg: 'review', reviewFilter: 'pending',
-    editingOrder: null, rows: null, fieldsDraft: null, fieldsDirty: false,
+    rows: null, fieldsDraft: null, fieldsDirty: false,
   },
   quota: false,
   lastKey: '',
@@ -133,13 +133,14 @@ setErrorHandler(handleError);
 //  彈出視窗
 // ------------------------------------------------------------
 let modalResolve = null;
-function openModal(html, { noBgClose = false } = {}) {
-  layer.innerHTML = `<div class="modal-bg" ${noBgClose ? '' : 'data-action="modal-bg"'}><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
+function openModal(html, { noBgClose = false, wide = false } = {}) {
+  layer.innerHTML = `<div class="modal-bg" ${noBgClose ? '' : 'data-action="modal-bg"'}><div class="modal ${wide ? 'modal-wide' : ''}" role="dialog" aria-modal="true">${html}</div></div>`;
   const first = $('.modal [autofocus]', layer) || $('.modal input, .modal textarea, .modal select', layer);
   if (first) setTimeout(() => first.focus(), 50);
 }
 function closeModal(val = null) {
   layer.innerHTML = '';
+  if (S.ui.ownerEdit) { S.ui.ownerEdit = null; S.ui.rows = null; }
   if (modalResolve) { const r = modalResolve; modalResolve = null; r(val); }
 }
 function askText(title, { placeholder = '', okText = '確定', value = '' } = {}) {
@@ -275,7 +276,7 @@ function subscribeProject(pid) {
   if (S.cur.pid === pid) return;
   S.cur.unsubs.forEach((u) => u && u());
   S.cur = { pid, project: undefined, products: [], orders: [], unsubs: [], denied: false };
-  S.ui.fieldsDraft = null; S.ui.orderDraft = null; S.ui.fieldsDirty = false; S.ui.editingOrder = null; S.ui.rows = null;
+  S.ui.fieldsDraft = null; S.ui.orderDraft = null; S.ui.fieldsDirty = false; S.ui.rows = null;
   if (!pid) return;
   const st = S.store;
   S.cur.unsubs.push(st.watchProject(pid, (p) => {
@@ -788,6 +789,7 @@ function reviewCard(p, o, names, fields) {
       <button class="btn sm green" data-action="rv-order" data-oid="${oid}" data-s="approved">整筆通過</button>
       <button class="btn sm primary" data-action="rv-order" data-oid="${oid}" data-s="rejected">整筆拒絕</button>
       ${o.review ? `<button class="btn sm ghost" data-action="rv-reset" data-oid="${oid}">重設為待審核</button>` : ''}
+      <button class="btn sm water" data-action="owner-edit" data-oid="${oid}">✏️ 修改內容</button>
       <span class="grow"></span>
       <button class="btn sm ghost" data-action="rv-delete" data-oid="${oid}">刪除</button>
     </div>
@@ -799,21 +801,17 @@ function reviewCard(p, o, names, fields) {
 function tabForm(p) {
   if (p.status !== 'open') return `${infoBlock(p)}<div class="empty" style="margin-top:16px">這個代購目前只開放檢視，暫時不能登記。</div>`;
   const fields = fieldsOf(p);
-  const editing = S.ui.editingOrder ? S.cur.orders.find((o) => o.id === S.ui.editingOrder) : null;
   if (!S.ui.rows) {
-    S.ui.rows = editing ? editing.items.map((it) => ({ id: it.id, values: { ...it.values } })) : [{ id: newId(), values: {} }];
-    S.ui.orderValues = editing ? { ...(editing.orderValues || {}), [NAME_FIELD_ID]: editing.buyerName } : { [NAME_FIELD_ID]: '' };
+    S.ui.rows = [{ id: newId(), values: {} }];
+    S.ui.orderValues = { [NAME_FIELD_ID]: '' };
   }
   if (!S.cur.products.length) return `${infoBlock(p)}<div class="empty" style="margin-top:16px">賣家還沒放商品喔，晚點再來看看～</div>`;
-  const counts = countsByProduct(editing?.id);
+  const counts = countsByProduct();
   return `${infoBlock(p)}
   <form id="reg-form" class="stack" style="margin-top:16px" novalidate>
-    ${editing ? `<div class="edit-banner" role="alert">
-      <div><b>✏️ 你正在「修改」${fmtTime(editing.updatedAt)} 送出的舊登記</b><br><span class="small">送出後會<b>取代</b>原本的內容（不是新增一筆），並<b>回到待審核</b>，賣家會看到你改了什麼。想新增請按「改成新增一筆」。</span></div>
-      <button type="button" class="btn sm" data-action="cancel-edit">改成新增一筆</button></div>` : ''}
-    <div class="card stack">${orderFieldsOf(p).map((f) => orderInput(f, S.ui.orderValues[f.id] ?? '', !!editing)).join('')}${editing ? '<p class="small muted" style="margin:0">修改時不能改這些固定欄位，只能改下面的項目。</p>' : ''}</div>
+    <div class="card stack">${orderFieldsOf(p).map((f) => orderInput(f, S.ui.orderValues[f.id] ?? '')).join('')}</div>
     ${regTable(p, fields, counts)}
-    <button type="submit" class="btn primary block" style="min-height:52px;font-size:18px">${editing ? '送出修改（重新審核）' : '送出登記'}</button>
+    <button type="submit" class="btn primary block" style="min-height:52px;font-size:18px">送出登記</button>
     <p class="small muted center" style="margin:0">送出後需等賣家審核，審核結果會顯示在「商品&登記總覽」。</p>
   </form>`;
 }
@@ -911,9 +909,80 @@ function updateRowCalc(rowEl) {
   const th = $('.rt-thumb', rowEl);
   if (th && ms) th.outerHTML = thumbCell(productById(values[ms.id]));
   const hint = $('.stock-hint', rowEl);
-  if (hint && ms) hint.textContent = stockHint(productById(values[ms.id]), countsByProduct(S.ui.editingOrder));
+  if (hint && ms) hint.textContent = stockHint(productById(values[ms.id]), countsByProduct(S.ui.ownerEdit));
 }
 
+function buildItems(p, rows) {
+  const fields = fieldsOf(p);
+  const ms = mainSelect(fields), qf = qtyFieldOf(fields), amtF = fields.find((f) => f.type === 'amount');
+  return rows.map((row) => {
+    const pr = ms ? productById(row.values[ms.id]) : null;
+    return {
+      id: row.id, values: row.values,
+      productId: pr?.id || '', productName: pr?.name || '',
+      qty: qf ? num(row.values[qf.id]) || 1 : 1,
+      amount: amtF ? amountFor(p, amtF, row.values) : (pr ? twdOf(pr, p) : 0),
+    };
+  });
+}
+// ===== 賣家：直接幫客人修改登記（不更新「最後編輯」時間、保留審核結果）=====
+function openOwnerEdit(oid) {
+  const p = S.cur.project;
+  const o = S.cur.orders.find((x) => x.id === oid);
+  if (!o) return;
+  if (S.ui.ownerEdit !== oid || !S.ui.rows) {
+    S.ui.ownerEdit = oid;
+    S.ui.rows = (o.items || []).map((it) => ({ id: it.id, values: { ...it.values } }));
+    S.ui.orderValues = { ...(o.orderValues || {}), [NAME_FIELD_ID]: o.buyerName };
+  }
+  const fields = fieldsOf(p);
+  openModal(`<h2>✏️ 修改「${esc(o.buyerName)}」的登記</h2>
+    <form id="reg-form" class="stack" novalidate data-owner-edit="1">
+      <p class="small muted" style="margin:0">賣家修改：不會更新「最後編輯」時間，已審核的結果會保留；新加的項目會是「待審核」。</p>
+      <div class="stack">${orderFieldsOf(p).map((f) => orderInput(f, S.ui.orderValues[f.id] ?? '')).join('')}</div>
+      ${regTable(p, fields, countsByProduct(oid))}
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn ghost" data-action="modal-cancel">取消</button>
+        <button type="submit" class="btn primary">儲存修改</button>
+      </div>
+    </form>`, { noBgClose: true, wide: true });
+}
+async function saveOwnerEdit() {
+  readRows();
+  const p = S.cur.project;
+  const o = S.cur.orders.find((x) => x.id === S.ui.ownerEdit);
+  if (!o) return closeModal();
+  const fields = fieldsOf(p);
+  const qf = qtyFieldOf(fields);
+  const ofs = orderFieldsOf(p);
+  for (const f of ofs) if ((f.required || f.fixed) && !S.ui.orderValues[f.id]) return toast(`請填「${f.label}」`);
+  if (!S.ui.rows.length) return toast('至少要有一項；整筆不要了請用「刪除」');
+  for (const [i, row] of S.ui.rows.entries()) {
+    for (const f of fields) if (f.required && f.type !== 'amount' && !row.values[f.id]) return toast(`第 ${i + 1} 項：請填「${f.label}」`);
+    if (qf && row.values[qf.id] && num(row.values[qf.id]) < 1) return toast(`第 ${i + 1} 項：數量至少 1`);
+  }
+  const items = buildItems(p, S.ui.rows);
+  // 審核結果只留還存在的項目
+  const keep = new Set(items.map((it) => it.id));
+  const patch = {
+    buyerName: (S.ui.orderValues[NAME_FIELD_ID] || '').trim(),
+    orderValues: Object.fromEntries(ofs.filter((f) => f.id !== NAME_FIELD_ID).map((f) => [f.id, S.ui.orderValues[f.id] || ''])),
+    items, // 注意：不改 updatedAt，「最後編輯」時間維持客人原本的
+  };
+  if (o.review) {
+    // 把原本的審核結果逐項寫下來（整筆通過／拒絕也拆成每一項），新加的項目就會是待審核
+    const per = {};
+    for (const it of o.items || []) {
+      if (!keep.has(it.id)) continue;
+      const st = itemStatus(o, it);
+      if (st.s !== 'pending') per[it.id] = st.s === 'rejected' ? { status: 'rejected', reason: st.reason || '' } : { status: 'approved' };
+    }
+    patch.review = { order: null, orderReason: '', items: per, at: o.review.at || Date.now() };
+  }
+  await S.store.updateOrder(p.id, o.id, patch);
+  closeModal();
+  toast('已幫客人修改 ✓');
+}
 async function submitForm() {
   readRows();
   const p = S.cur.project;
@@ -932,7 +1001,7 @@ async function submitForm() {
     if (qf && row.values[qf.id] && num(row.values[qf.id]) < 1) return toast(`第 ${i + 1} 項：數量至少 1`);
     if (ms && row.values[ms.id]) need[row.values[ms.id]] = (need[row.values[ms.id]] || 0) + (qf ? num(row.values[qf.id]) || 1 : 1);
   }
-  const counts = countsByProduct(S.ui.editingOrder);
+  const counts = countsByProduct();
   for (const [pid, n] of Object.entries(need)) {
     const pr = productById(pid); if (!pr) continue;
     const s = stockInfo(pr, counts);
@@ -940,30 +1009,12 @@ async function submitForm() {
     if (n > room) return toast(`「${pr.name}」只剩 ${Math.max(0, room)} 個可登記（含候補）`);
   }
   const now = Date.now();
-  const items = S.ui.rows.map((row) => {
-    const pr = ms ? productById(row.values[ms.id]) : null;
-    const amtF = fields.find((f) => f.type === 'amount');
-    return {
-      id: row.id, values: row.values,
-      productId: pr?.id || '', productName: pr?.name || '',
-      qty: qf ? num(row.values[qf.id]) || 1 : 1,
-      amount: amtF ? amountFor(p, amtF, row.values) : (pr ? twdOf(pr, p) : 0),
-    };
-  });
-  if (S.ui.editingOrder && !(await askConfirm('確定要修改原本的登記嗎？送出後會回到「待審核」，等賣家重新確認。', '確定修改'))) return;
+  const items = buildItems(p, S.ui.rows);
   const btn = $('#reg-form [type=submit]'); if (btn) btn.disabled = true;
   try {
-    if (S.ui.editingOrder) {
-      const o = S.cur.orders.find((x) => x.id === S.ui.editingOrder);
-      const patch = { items, updatedAt: now, editedAt: now };
-      // 第一次修改（或審核完後再修改）才記下「修改前」；還沒審核又改第二次，就保留最早的版本
-      if (!Array.isArray(o.prevItems)) { patch.prevItems = o.items; patch.prevReview = o.review || null; }
-      await S.store.updateOrder(p.id, o.id, patch, o.review ? ['review'] : []);
-    }
-    else await S.store.createOrder(p.id, { buyerName: name, orderValues, items, createdAt: now, updatedAt: now });
-    const wasEdit = !!S.ui.editingOrder;
-    if (wasEdit || !showSubmitPopup(p)) toast(wasEdit ? '已更新登記！' : '登記成功！等賣家審核喔');
-    S.ui.editingOrder = null; S.ui.rows = null; S.ui.overviewSeg = 'reg';
+    await S.store.createOrder(p.id, { buyerName: name, orderValues, items, createdAt: now, updatedAt: now });
+    if (!showSubmitPopup(p)) toast('登記成功！等賣家審核喔');
+    S.ui.rows = null; S.ui.overviewSeg = 'reg';
     go(`#/p/${p.id}/overview`);
   } catch { if (btn) btn.disabled = false; }
 }
@@ -1027,9 +1078,7 @@ function regOverview(p) {
   const people = new Set(live.map((o) => personKey(o.buyerName))).size;
   const names = displayNames();
   const alloc = allocation();
-  const myUid = S.user?.uid;
-  const canEdit = (o) => !isOwner() && p.status === 'open' && o.uid === myUid && !o.cancelled;
-  const showAct = rows.some((r) => canEdit(r.o));
+  const showAct = isOwner(); // 只有賣家可以修改登記
   const count = (f) => (f === 'all' ? all.length : all.filter((r) => r.st.s === f).length);
   const sorts = [['time-asc', '時間：舊→新'], ['time-desc', '時間：新→舊'], ['name-asc', '商品名稱：A→Z'], ['name-desc', '商品名稱：Z→A']];
 
@@ -1058,7 +1107,7 @@ function regOverview(p) {
       ${extraItemCols.map((f) => `<td>${esc(valueText(p, f, it.values))}</td>`).join('')}
       <td>${statusChip(st)}</td>
       ${r.first ? `<td class="nowrap muted small"${rs}>${fmtTime(o.updatedAt)}</td>` : ''}
-      ${showAct && r.first ? `<td class="nowrap"${rs}>${canEdit(o) ? `<button class="btn sm" data-action="edit-order" data-oid="${esc(o.id)}">修改</button> <button class="btn sm ghost" data-action="cancel-order" data-oid="${esc(o.id)}">取消</button>` : ''}</td>` : ''}
+      ${showAct && r.first ? `<td class="nowrap"${rs}><button class="btn sm water" data-action="owner-edit" data-oid="${esc(o.id)}">✏️ 修改</button></td>` : ''}
     </tr>`;
   }).join('');
 
@@ -1319,23 +1368,13 @@ const actions = {
     await S.store.deleteOrder(S.cur.pid, el.dataset.oid);
   },
 
-  'add-row': () => { readRows(); S.ui.rows.push({ id: newId(), values: {} }); render(true); },
-  'del-row': (el) => { readRows(); S.ui.rows = S.ui.rows.filter((r) => r.id !== el.dataset.row); render(true); },
-  'cancel-edit': () => { S.ui.editingOrder = null; S.ui.rows = null; render(true); toast('已改成新增一筆登記'); },
-  'edit-order': (el) => { S.ui.editingOrder = el.dataset.oid; S.ui.rows = null; go(`#/p/${S.cur.pid}/form`); },
-  async 'cancel-order'(el) {
-    if (!(await askConfirm('確定取消這筆登記？', '取消登記'))) return;
-    const o = S.cur.orders.find((x) => x.id === el.dataset.oid);
-    const now = Date.now();
-    const patch = { cancelled: true, cancelledAt: now, updatedAt: now };
-    if (!Array.isArray(o.prevItems)) { patch.prevItems = o.items; patch.prevReview = o.review || null; }
-    await S.store.updateOrder(S.cur.pid, o.id, patch, o.review ? ['review'] : []);
-    toast('已取消，賣家會收到通知');
-  },
+  'add-row': () => { readRows(); S.ui.rows.push({ id: newId(), values: {} }); S.ui.ownerEdit ? openOwnerEdit(S.ui.ownerEdit) : render(true); },
+  'del-row': (el) => { readRows(); S.ui.rows = S.ui.rows.filter((r) => r.id !== el.dataset.row); S.ui.ownerEdit ? openOwnerEdit(S.ui.ownerEdit) : render(true); },
+  'owner-edit': (el) => { S.ui.ownerEdit = null; S.ui.rows = null; openOwnerEdit(el.dataset.oid); },
   'ov-filter': (el) => { S.ui.ovFilter = el.dataset.f; render(true); },
   'ov-seg': (el) => { S.ui.overviewSeg = el.dataset.seg; render(true); },
 
-  'zoom-img': (el) => openModal(`<h2>${esc(el.dataset.name)}</h2>
+  'zoom-img': (el) => S.ui.ownerEdit ? null : openModal(`<h2>${esc(el.dataset.name)}</h2>
     <img src="${esc(el.dataset.src)}" alt="${esc(el.dataset.name)}" style="width:100%;max-height:60vh;object-fit:contain;border:var(--line) solid var(--ink);border-radius:var(--r-md);background:#fff">
     <button class="btn primary block" style="margin-top:12px" data-action="modal-cancel">關閉</button>`),
   'modal-bg': (el, e) => { if (e.target === el) closeModal(null); },
@@ -1400,13 +1439,10 @@ document.addEventListener('input', (e) => {
   if (el && inputs[el.dataset.input]) inputs[el.dataset.input](el, e);
 });
 document.addEventListener('submit', (e) => {
-  if (e.target.id === 'reg-form') { e.preventDefault(); submitForm(); }
+  if (e.target.id === 'reg-form') { e.preventDefault(); e.target.dataset.ownerEdit ? saveOwnerEdit() : submitForm(); }
 });
 window.addEventListener('hashchange', () => {
   $('#menu').classList.add('hidden');
-  // 離開登記表就結束「修改」狀態，回來時一定是新的登記
-  const r = parseRoute();
-  if (S.ui.editingOrder && !(r.name === 'project' && r.tab === 'form')) { S.ui.editingOrder = null; S.ui.rows = null; }
   render(true);
 });
 

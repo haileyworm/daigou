@@ -286,3 +286,4 @@ button.rt-thumb { cursor: zoom-in; }
 .rank-main { color: #4E7F3B; }
 .rank-wait { color: #A2731A; }
 .ov-table td.qty, .ov-table th.qty { text-align: center; }
+.modal.modal-wide { max-width: 920px; }
