@@ -416,7 +416,7 @@ function viewProject(r) {
     <h1>${esc(p.title || '未命名代購')}</h1>
     ${tab === 'products' ? '' : `<div style="margin-top:12px">${infoBlock(p)}</div>`}
   </div>
-  <nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<a class="tab ${k === tab ? 'active' : ''}" role="tab" data-tab="${k}" aria-selected="${k === tab}" href="#/p/${esc(p.id)}/${k}">${l}${k === 'form' && S.ui.rows?.some((r) => Object.values(r.values).some(Boolean)) ? ` <span class="tab-count">${S.ui.rows.length}</span>` : ''}</a>`).join('')}</nav>`;
+  <nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<a class="tab ${k === tab ? 'active' : ''}" role="tab" data-tab="${k}" aria-selected="${k === tab}" href="#/p/${esc(p.id)}/${k}">${l}${k === 'form' && pickedCount() ? ` <span class="tab-count">${pickedCount()}</span>` : ''}</a>`).join('')}</nav>`;
 
   let body = '', seg = '';
   if (tab === 'products') body = tabProducts(p);
@@ -966,8 +966,14 @@ function updateRowCalc(rowEl) {
   if (th && ms) th.outerHTML = thumbCell(productById(values[ms.id]));
   const hint = $('.stock-hint', rowEl);
   if (hint && ms) hint.textContent = stockHint(productById(values[ms.id]), countsByProduct(S.ui.ownerEdit));
-  const rows = $$('.item-row').length; // 讓「登記表」分頁上的數字跟著變
-  if (!S.ui.ownerEdit) { const t = $('.tab[data-tab="form"] .tab-count'); if (t) t.textContent = rows; }
+  // 讓「登記表」分頁上的數字跟著變：只算已經選了商品的列
+  if (!S.ui.ownerEdit && ms) {
+    const n = $$('.item-row').filter((el) => el.querySelector(`[name="f:${CSS.escape(ms.id)}"]`)?.value).length;
+    const tab = $('.tab[data-tab="form"]');
+    let t = $('.tab-count', tab || document);
+    if (tab && n && !t) { t = document.createElement('span'); t.className = 'tab-count'; tab.append(' ', t); }
+    if (t) { if (n) t.textContent = n; else t.remove(); }
+  }
 }
 
 function buildItems(p, rows) {
@@ -1192,6 +1198,11 @@ function displayNames() {
   return out;
 }
 const personKey = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+// 登記表裡「已經選了商品」的項數（數量欄預設 1 不算）
+const pickedCount = () => {
+  const ms = mainSelect(fieldsOf(S.cur.project));
+  return ms && S.ui.rows ? S.ui.rows.filter((r) => r.values[ms.id]).length : 0;
+};
 const inForm = (pid) => {
   const ms = mainSelect(fieldsOf(S.cur.project));
   return !!(ms && S.ui.rows?.some((r) => r.values[ms.id] === pid));
