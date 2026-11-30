@@ -402,16 +402,18 @@ function viewProject(r) {
   if (p && !owner && p.status === 'locked') return { html: `<div class="page empty">🔒 這個代購已結束並鎖定囉。<br><br><a class="btn" href="#/">回首頁</a></div>`, tab: 'locked' };
   if (!p || (!owner && p.hidden)) return { html: `<div class="page empty">找不到這個代購，或目前沒有公開。<br><br><a class="btn" href="#/">回首頁</a></div>`, tab: 'none' };
 
+  // 客人：先看商品 → 再登記 → 看登記總覽
   const tabs = owner
-    ? [['products', '商品清單'], ['fields', '登記清單'], ['overview', '商品&登記總覽']]
-    : [['form', '登記表'], ['overview', '商品&登記總覽']];
+    ? [['products', '商品清單'], ['fields', '登記清單'], ['shop', '商品總覽'], ['overview', '登記總覽']]
+    : [['shop', '商品總覽'], ['form', '登記表'], ['overview', '登記總覽']];
   let tab = r.tab;
-  if (!tabs.some((t) => t[0] === tab)) tab = owner ? 'products' : (p.status === 'open' ? 'form' : 'overview');
+  if (!tabs.some((t) => t[0] === tab)) tab = owner ? 'products' : 'shop';
 
   const st = STATUS[p.status || 'open'];
   const head = `<div class="p-head">
     <div class="row" style="margin-bottom:6px"><span class="chip ${st.cls}">${st.label}</span>${p.hidden ? '<span class="chip hidden-chip">不公開</span>' : ''}</div>
     <h1>${esc(p.title || '未命名代購')}</h1>
+    ${tab === 'products' ? '' : `<div style="margin-top:12px">${infoBlock(p)}</div>`}
   </div>
   <nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<a class="tab ${k === tab ? 'active' : ''}" role="tab" aria-selected="${k === tab}" href="#/p/${esc(p.id)}/${k}">${l}</a>`).join('')}</nav>`;
 
@@ -419,7 +421,8 @@ function viewProject(r) {
   if (tab === 'products') body = tabProducts(p);
   if (tab === 'fields') { body = tabFields(p); seg = S.ui.fieldsSeg; }
   if (tab === 'form') body = tabForm(p);
-  if (tab === 'overview') { body = tabOverview(p); seg = S.ui.overviewSeg; }
+  if (tab === 'shop') body = productOverview(p);
+  if (tab === 'overview') body = regOverview(p);
   return { html: `${head}<div class="page">${body}</div>`, tab, seg };
 }
 
@@ -799,20 +802,19 @@ function reviewCard(p, o, names, fields) {
 
 // ===== 客人：登記表 =====
 function tabForm(p) {
-  if (p.status !== 'open') return `${infoBlock(p)}<div class="empty" style="margin-top:16px">這個代購目前只開放檢視，暫時不能登記。</div>`;
+  if (p.status !== 'open') return `<div class="empty">這個代購目前只開放檢視，暫時不能登記。</div>`;
   const fields = fieldsOf(p);
   if (!S.ui.rows) {
     S.ui.rows = [{ id: newId(), values: {} }];
     S.ui.orderValues = { [NAME_FIELD_ID]: '' };
   }
-  if (!S.cur.products.length) return `${infoBlock(p)}<div class="empty" style="margin-top:16px">賣家還沒放商品喔，晚點再來看看～</div>`;
+  if (!S.cur.products.length) return `<div class="empty">賣家還沒放商品喔，晚點再來看看～</div>`;
   const counts = countsByProduct();
-  return `${infoBlock(p)}
-  <form id="reg-form" class="stack" style="margin-top:16px" novalidate>
+  return `<form id="reg-form" class="stack" novalidate>
     <div class="card stack">${orderFieldsOf(p).map((f) => orderInput(f, S.ui.orderValues[f.id] ?? '')).join('')}</div>
     ${regTable(p, fields, counts)}
     <button type="submit" class="btn primary block" style="min-height:52px;font-size:18px">送出登記</button>
-    <p class="small muted center" style="margin:0">送出後需等賣家審核，審核結果會顯示在「商品&登記總覽」。</p>
+    <p class="small muted center" style="margin:0">送出後需等賣家審核，審核結果會顯示在「登記總覽」。</p>
   </form>`;
 }
 function orderInput(f, v, ro = false) {
@@ -1014,18 +1016,12 @@ async function submitForm() {
   try {
     await S.store.createOrder(p.id, { buyerName: name, orderValues, items, createdAt: now, updatedAt: now });
     if (!showSubmitPopup(p)) toast('登記成功！等賣家審核喔');
-    S.ui.rows = null; S.ui.overviewSeg = 'reg';
+    S.ui.rows = null;
     go(`#/p/${p.id}/overview`);
   } catch { if (btn) btn.disabled = false; }
 }
 
-// ===== 商品&登記總覽（大家看到的都一樣） =====
-function tabOverview(p) {
-  const seg = `<div class="seg" role="tablist">
-    <button class="${S.ui.overviewSeg === 'reg' ? 'active' : ''}" data-action="ov-seg" data-seg="reg">登記總覽</button>
-    <button class="${S.ui.overviewSeg === 'prod' ? 'active' : ''}" data-action="ov-seg" data-seg="prod">商品總覽</button></div>`;
-  return seg + (S.ui.overviewSeg === 'prod' ? productOverview(p) : regOverview(p));
-}
+// ===== 登記總覽（大家看到的都一樣） =====
 // 正取／備取：依「第一次送出的時間」先後分配名額（被拒絕、已取消的不算）
 function allocation() {
   const t = (o) => o.createdAt || o.updatedAt || 0;
@@ -1144,7 +1140,9 @@ function productOverview(p) {
   const counts = countsByProduct();
   const list = sortedProducts();
   const code = p.currency || 'JPY';
-  return infoBlock(p) + '<div style="height:16px"></div>' + (list.length ? list.map((pr) => {
+  const cta = !isOwner() && p.status === 'open' && list.length
+    ? `<div class="row between" style="margin-bottom:12px"><span class="muted small">共 ${list.length} 項商品</span><a class="btn primary" href="#/p/${esc(p.id)}/form">📝 我要登記</a></div>` : '';
+  return cta + (list.length ? list.map((pr) => {
     const s = stockInfo(pr, counts);
     const main = Math.min(s.used, s.qty), wait = Math.min(s.waitUsed, s.wl);
     const total = Math.max(1, s.qty + (s.wl === Infinity ? wait : s.wl));
@@ -1372,7 +1370,6 @@ const actions = {
   'del-row': (el) => { readRows(); S.ui.rows = S.ui.rows.filter((r) => r.id !== el.dataset.row); S.ui.ownerEdit ? openOwnerEdit(S.ui.ownerEdit) : render(true); },
   'owner-edit': (el) => { S.ui.ownerEdit = null; S.ui.rows = null; openOwnerEdit(el.dataset.oid); },
   'ov-filter': (el) => { S.ui.ovFilter = el.dataset.f; render(true); },
-  'ov-seg': (el) => { S.ui.overviewSeg = el.dataset.seg; render(true); },
 
   'zoom-img': (el) => S.ui.ownerEdit ? null : openModal(`<h2>${esc(el.dataset.name)}</h2>
     <img src="${esc(el.dataset.src)}" alt="${esc(el.dataset.name)}" style="width:100%;max-height:60vh;object-fit:contain;border:var(--line) solid var(--ink);border-radius:var(--r-md);background:#fff">
