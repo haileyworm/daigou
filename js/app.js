@@ -140,6 +140,7 @@ function openModal(html, { noBgClose = false, wide = false } = {}) {
 }
 function closeModal(val = null) {
   layer.innerHTML = '';
+  if (typeof closePicker === 'function') closePicker();
   if (S.ui.ownerEdit) { S.ui.ownerEdit = null; S.ui.rows = null; }
   if (modalResolve) { const r = modalResolve; modalResolve = null; r(val); }
 }
@@ -415,7 +416,7 @@ function viewProject(r) {
     <h1>${esc(p.title || '未命名代購')}</h1>
     ${tab === 'products' ? '' : `<div style="margin-top:12px">${infoBlock(p)}</div>`}
   </div>
-  <nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<a class="tab ${k === tab ? 'active' : ''}" role="tab" aria-selected="${k === tab}" href="#/p/${esc(p.id)}/${k}">${l}</a>`).join('')}</nav>`;
+  <nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<a class="tab ${k === tab ? 'active' : ''}" role="tab" data-tab="${k}" aria-selected="${k === tab}" href="#/p/${esc(p.id)}/${k}">${l}${k === 'form' && S.ui.rows?.some((r) => Object.values(r.values).some(Boolean)) ? ` <span class="tab-count">${S.ui.rows.length}</span>` : ''}</a>`).join('')}</nav>`;
 
   let body = '', seg = '';
   if (tab === 'products') body = tabProducts(p);
@@ -852,6 +853,51 @@ const thumbCell = (pr) => {
     ? `<button type="button" class="rt-thumb" data-action="zoom-img" data-src="${esc(src)}" data-name="${esc(pr.name)}" aria-label="放大看 ${esc(pr.name)} 的圖片"><img src="${esc(src)}" alt=""></button>`
     : `<span class="rt-thumb" aria-hidden="true">${pr ? '🛍️' : ''}</span>`;
 };
+// ===== 商品圖卡選擇視窗（另一層，不會蓋掉賣家的修改視窗）=====
+let sheetEl = null;
+function openPicker(rowId, fieldId) {
+  const p = S.cur.project;
+  const f = fieldsOf(p).find((x) => x.id === fieldId);
+  const rowEl = document.querySelector(`.item-row[data-row="${CSS.escape(rowId)}"]`);
+  if (!f || !rowEl) return;
+  const curVal = rowEl.querySelector(`[name="f:${CSS.escape(fieldId)}"]`)?.value || '';
+  const counts = countsByProduct(S.ui.ownerEdit);
+  const list = sortedProducts();
+  const cards = list.map((pr) => {
+    const st = stockInfo(pr, counts);
+    const dis = st.full && pr.id !== curVal && !isOwner();
+    const img = safeImg(pr.image);
+    return `<button type="button" class="pick-card ${pr.id === curVal ? 'sel' : ''}" ${dis ? 'disabled' : ''} data-action="picker-choose" data-id="${esc(pr.id)}" data-name="${esc(pr.name)}">
+      <span class="pick-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : '🛍️'}</span>
+      <span class="pick-name">${esc(pr.name)}</span>
+      <span class="pick-price">${fmtTWD(twdOf(pr, p))}</span>
+      <span class="pick-stock ${st.full ? 'full' : st.left === 0 ? 'wait' : ''}">${st.full ? '已額滿' : stockHint(pr, counts)}</span>
+    </button>`;
+  }).join('');
+  if (!sheetEl) { sheetEl = document.createElement('div'); sheetEl.id = 'sheet'; document.body.appendChild(sheetEl); }
+  S.ui.picking = { rowId, fieldId };
+  sheetEl.innerHTML = `<div class="sheet-bg" data-action="picker-bg"><div class="modal sheet" role="dialog" aria-modal="true" aria-label="選擇商品">
+    <div class="row between" style="margin-bottom:10px"><h2 style="margin:0">選擇商品</h2><button type="button" class="btn sm ghost icon-btn" data-action="picker-close" aria-label="關閉">✕</button></div>
+    ${list.length > 6 ? '<input class="in" id="picker-search" placeholder="🔍 搜尋商品名稱" data-input="picker-search" style="margin-bottom:10px">' : ''}
+    <div class="pick-grid">${cards || '<div class="empty">還沒有商品</div>'}</div>
+  </div></div>`;
+}
+function closePicker() { if (sheetEl) sheetEl.innerHTML = ''; S.ui.picking = null; }
+function choosePicked(pid) {
+  const pk = S.ui.picking; if (!pk) return;
+  const p = S.cur.project;
+  const f = fieldsOf(p).find((x) => x.id === pk.fieldId);
+  const rowEl = document.querySelector(`.item-row[data-row="${CSS.escape(pk.rowId)}"]`);
+  const pr = productById(pid);
+  if (rowEl && f && pr) {
+    rowEl.querySelector(`[name="f:${CSS.escape(pk.fieldId)}"]`).value = pid;
+    const btn = rowEl.querySelector('.pick-btn');
+    btn.classList.remove('empty');
+    btn.querySelector('.pick-label').textContent = selectText(f, pr, p);
+    updateRowCalc(rowEl);
+  }
+  closePicker();
+}
 function formRow(p, fields, row, i, counts, cols) {
   const ms = mainSelect(fields);
   const prods = sortedProducts();
@@ -859,6 +905,14 @@ function formRow(p, fields, row, i, counts, cols) {
     const v = row.values[f.id] ?? '';
     const req = f.required && f.type !== 'amount';
     const nm = `name="f:${esc(f.id)}" aria-label="${esc(f.label)}"`;
+    if (f.type === 'select' && ms && f.id === ms.id) {
+      // 主要商品欄：點了跳出有圖片的商品圖卡視窗
+      const cur = productById(v);
+      return `<div><input type="hidden" ${nm} value="${esc(v)}">
+        <button type="button" class="in pick-btn ${cur ? '' : 'empty'}" data-action="pick-product" data-row="${esc(row.id)}" data-field="${esc(f.id)}">
+          <span class="pick-label">${cur ? esc(selectText(f, cur, p)) : '請選擇商品'}</span><span aria-hidden="true">▾</span></button>
+        <small class="muted stock-hint">${stockHint(cur, counts)}</small></div>`;
+    }
     if (f.type === 'select') {
       return `<div><select class="in" ${nm} data-change="row-calc" ${req ? 'required' : ''}>
         <option value="">請選擇</option>
@@ -912,6 +966,8 @@ function updateRowCalc(rowEl) {
   if (th && ms) th.outerHTML = thumbCell(productById(values[ms.id]));
   const hint = $('.stock-hint', rowEl);
   if (hint && ms) hint.textContent = stockHint(productById(values[ms.id]), countsByProduct(S.ui.ownerEdit));
+  const rows = $$('.item-row').length; // 讓「登記表」分頁上的數字跟著變
+  if (!S.ui.ownerEdit) { const t = $('.tab[data-tab="form"] .tab-count'); if (t) t.textContent = rows; }
 }
 
 function buildItems(p, rows) {
@@ -1136,6 +1192,10 @@ function displayNames() {
   return out;
 }
 const personKey = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const inForm = (pid) => {
+  const ms = mainSelect(fieldsOf(S.cur.project));
+  return !!(ms && S.ui.rows?.some((r) => r.values[ms.id] === pid));
+};
 function productOverview(p) {
   const counts = countsByProduct();
   const list = sortedProducts();
@@ -1153,7 +1213,10 @@ function productOverview(p) {
         <div class="price">${fmtTWD(twdOf(pr, p))} <span class="muted small">（${fmtFX(pr.foreignPrice, code)}）</span></div>
         <div class="kv"><span>可登記 <b>${s.qty}</b></span><span>已登記 <b>${s.used}</b></span><span>剩餘 <b>${s.left}</b></span>${s.wl === Infinity ? (wait ? `<span>候補 <b>${wait}</b></span>` : '') : s.wl ? `<span>候補 <b>${wait}/${s.wl}</b></span>` : ''}</div>
         <div class="meter" aria-hidden="true"><i style="width:${main / total * 100}%;background:var(--coral)"></i><i style="width:${wait / total * 100}%;background:var(--yellow)"></i></div>
-        ${s.full ? '<span class="chip rejected" style="margin-top:6px">已額滿</span>' : s.left === 0 ? '<span class="chip pending" style="margin-top:6px">只剩候補</span>' : ''}
+        <div class="row" style="margin-top:8px">
+          ${s.full ? '<span class="chip rejected">已額滿</span>' : s.left === 0 ? '<span class="chip pending">只剩候補</span>' : ''}
+          ${!isOwner() && p.status === 'open' && !s.full ? `<span class="grow"></span>${inForm(pr.id) ? `<a class="btn sm green" href="#/p/${esc(p.id)}/form">✓ 已在登記表</a>` : `<button class="btn sm primary" data-action="add-to-form" data-id="${esc(pr.id)}">＋ 登記這個</button>`}` : ''}
+        </div>
       </div>
     </article>`;
   }).join('') : '<div class="empty">還沒有商品</div>');
@@ -1366,6 +1429,22 @@ const actions = {
     await S.store.deleteOrder(S.cur.pid, el.dataset.oid);
   },
 
+  'pick-product': (el) => openPicker(el.dataset.row, el.dataset.field),
+  'picker-choose': (el) => choosePicked(el.dataset.id),
+  'picker-close': () => closePicker(),
+  'picker-bg': (el, e) => { if (e.target === el) closePicker(); },
+  'add-to-form': (el) => {
+    const p = S.cur.project;
+    const fields = fieldsOf(p);
+    const ms = mainSelect(fields), qf = qtyFieldOf(fields);
+    if (!ms) return;
+    if (!S.ui.rows) { S.ui.rows = [{ id: newId(), values: {} }]; S.ui.orderValues = { [NAME_FIELD_ID]: '' }; }
+    const empty = S.ui.rows.find((r) => !r.values[ms.id]);
+    const values = { [ms.id]: el.dataset.id, ...(qf ? { [qf.id]: '1' } : {}) };
+    if (empty) Object.assign(empty.values, values); else S.ui.rows.push({ id: newId(), values });
+    toast(`已加入登記表（共 ${S.ui.rows.length} 項）`);
+    render(true);
+  },
   'add-row': () => { readRows(); S.ui.rows.push({ id: newId(), values: {} }); S.ui.ownerEdit ? openOwnerEdit(S.ui.ownerEdit) : render(true); },
   'del-row': (el) => { readRows(); S.ui.rows = S.ui.rows.filter((r) => r.id !== el.dataset.row); S.ui.ownerEdit ? openOwnerEdit(S.ui.ownerEdit) : render(true); },
   'owner-edit': (el) => { S.ui.ownerEdit = null; S.ui.rows = null; openOwnerEdit(el.dataset.oid); },
@@ -1398,6 +1477,10 @@ const changes = {
 const inputs = {
   'rate-preview': () => changes['rate-preview'](),
   'row-calc': (el) => updateRowCalc(el.closest('.item-row')),
+  'picker-search': (el) => {
+    const q = el.value.trim().toLowerCase();
+    $$('.pick-card').forEach((c) => { c.style.display = !q || c.dataset.name.toLowerCase().includes(q) ? '' : 'none'; });
+  },
   'fd': (el) => { draftOf(el)[+el.dataset.i][el.dataset.k] = el.value; S.ui.fieldsDirty = true; },
   'pm-fx': () => { $('#pm-twd').value = fmtTWD(Math.round(num($('#pm-fx').value) * num(S.cur.project.rate))); },
   'pm-url': (el) => {
@@ -1425,6 +1508,7 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.matches('.p-card')) actions['open-project'](e.target);
+  if (e.key === 'Escape' && sheetEl?.innerHTML) return closePicker();
   if (e.key === 'Escape' && layer.innerHTML) closeModal(null);
 });
 document.addEventListener('change', async (e) => {
@@ -1440,6 +1524,8 @@ document.addEventListener('submit', (e) => {
 });
 window.addEventListener('hashchange', () => {
   $('#menu').classList.add('hidden');
+  closePicker();
+  if ($('#reg-form', app) && S.ui.rows) readRows(); // 切分頁時保留已經填的登記內容（剛送出就不用）
   render(true);
 });
 
