@@ -926,7 +926,7 @@ function formRow(p, fields, row, i, counts, cols) {
   }).join('');
   return `<div class="item-row rt-row" data-row="${esc(row.id)}" style="grid-template-columns:${cols}">
     <span class="rt-no">${i + 1}</span>${thumbCell(productById(ms ? row.values[ms.id] : ''))}${cells}
-    ${S.ui.rows.length > 1 ? `<button type="button" class="btn sm ghost icon-btn" data-action="del-row" data-row="${esc(row.id)}" aria-label="移除第 ${i + 1} 項">✕</button>` : '<span></span>'}
+    <button type="button" class="btn sm ghost icon-btn" data-action="del-row" data-row="${esc(row.id)}" aria-label="${S.ui.rows.length > 1 ? `移除第 ${i + 1} 項` : '清空這一項'}">✕</button>
   </div>`;
 }
 const wlText = (wl) => (wl === Infinity ? '不限' : wl === 0 ? '不開放' : wl);
@@ -1446,7 +1446,11 @@ const actions = {
     render(true);
   },
   'add-row': () => { readRows(); S.ui.rows.push({ id: newId(), values: {} }); S.ui.ownerEdit ? openOwnerEdit(S.ui.ownerEdit) : render(true); },
-  'del-row': (el) => { readRows(); S.ui.rows = S.ui.rows.filter((r) => r.id !== el.dataset.row); S.ui.ownerEdit ? openOwnerEdit(S.ui.ownerEdit) : render(true); },
+  'del-row': (el) => {
+    readRows();
+    S.ui.rows = S.ui.rows.filter((r) => r.id !== el.dataset.row);
+    if (!S.ui.rows.length) S.ui.rows = [{ id: newId(), values: {} }]; // 只剩一項時：清成空白的一列
+    S.ui.ownerEdit ? openOwnerEdit(S.ui.ownerEdit) : render(true); },
   'owner-edit': (el) => { S.ui.ownerEdit = null; S.ui.rows = null; openOwnerEdit(el.dataset.oid); },
   'ov-filter': (el) => { S.ui.ovFilter = el.dataset.f; render(true); },
 
