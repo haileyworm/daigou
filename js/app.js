@@ -21,7 +21,7 @@ const S = {
   unsubProjects: null,
   cur: { pid: null, project: undefined, products: [], orders: [], unsubs: [], denied: false },
   ui: {
-    overviewSeg: 'reg', sort: 'time-asc', fieldsSeg: 'review', reviewFilter: 'pending',
+    overviewSeg: 'reg', sort: 'time-asc', fieldsSeg: 'review', reviewFilter: 'all',
     rows: null, fieldsDraft: null, fieldsDirty: false,
   },
   quota: false,
@@ -59,9 +59,11 @@ const STATUS = {
   view: { label: '純檢視中', cls: 'view', desc: '只能看，不能登記' },
   locked: { label: '已結束・鎖定', cls: 'locked', desc: '已結單，卡片無法點進去' },
 };
-const REVIEW = { pending: '待審核', approved: '已通過', rejected: '被拒絕' };
+// 每一項商品的進度（pending 就是「已登記」）
+const STAGES = [['pending', '已登記'], ['bought', '已代買'], ['ordered', '已下單'], ['shipped', '已出貨'], ['rejected', '已拒絕']];
+const REVIEW = Object.fromEntries(STAGES);
 const statusChip = (st) => st.s === 'rejected'
-  ? `<span class="chip rejected chip-wrap">✕ 被拒絕${st.reason ? `；${esc(st.reason)}` : ''}</span>`
+  ? `<span class="chip rejected chip-wrap">✕ 已拒絕${st.reason ? `；${esc(st.reason)}` : ''}</span>`
   : `<span class="chip ${st.s}">${REVIEW[st.s]}</span>`;
 const itemName = (it, st) => `<span class="${st.s === 'rejected' ? 'struck' : ''}">${esc(productNameOf(it))}</span>`;
 
@@ -222,10 +224,12 @@ function itemStatus(order, item) {
   if (!r) return { s: 'pending' };
   if (r.order === 'rejected') return { s: 'rejected', reason: r.orderReason };
   const it = r.items?.[item.id];
-  if (it) return { s: it.status, reason: it.reason };
-  if (r.order === 'approved') return { s: 'approved' };
+  // 舊資料的「已通過」視為「已登記」
+  if (it) return it.status === 'approved' || !REVIEW[it.status] ? { s: 'pending' } : { s: it.status, reason: it.reason };
   return { s: 'pending' };
 }
+// 需要賣家注意：客人取消、客人改過、或還有「已登記」的項目
+const needsAttention = (o) => o.cancelled || Array.isArray(o.prevItems) || (o.items || []).some((it) => itemStatus(o, it).s === 'pending');
 function orderStatus(order) {
   if (order.cancelled) return 'cancelled';
   const st = (order.items || []).map((it) => itemStatus(order, it).s);
@@ -594,9 +598,9 @@ function productModal(pr) {
 
 // ===== 賣家：登記清單（審核＋欄位設定） =====
 function tabFields(p) {
-  const pendingN = S.cur.orders.filter((o) => ['pending', 'partial', 'cancelled'].includes(orderStatus(o))).length;
+  const pendingN = S.cur.orders.filter(needsAttention).length;
   const seg = `<div class="seg" role="tablist">
-    <button class="${S.ui.fieldsSeg === 'review' ? 'active' : ''}" data-action="fields-seg" data-seg="review">審核登記${pendingN ? `（${pendingN}）` : ''}</button>
+    <button class="${S.ui.fieldsSeg === 'review' ? 'active' : ''}" data-action="fields-seg" data-seg="review">訂單狀態${pendingN ? `（${pendingN}）` : ''}</button>
     <button class="${S.ui.fieldsSeg === 'config' ? 'active' : ''}" data-action="fields-seg" data-seg="config">登記欄位設定</button></div>`;
   return seg + (S.ui.fieldsSeg === 'config' ? fieldsConfig(p) : reviewList(p));
 }
@@ -712,17 +716,32 @@ function historyOf(p, o, names, fields) {
     </div>`).join('')}
   </details>`;
 }
+// ===== 審核：勾選多項，一次改狀態 =====
+const selKey = (o, it) => `${o.id}/${it.id}`;
 function reviewList(p) {
   const fields = fieldsOf(p);
-  const f = S.ui.reviewFilter;
-  let orders = [...S.cur.orders].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
-  const needs = (o) => ['pending', 'partial', 'cancelled'].includes(orderStatus(o));
-  if (f === 'pending') orders = orders.filter(needs);
-  if (f === 'done') orders = orders.filter((o) => !needs(o));
-  const filt = [['pending', '待審核'], ['done', '已處理'], ['all', '全部']];
+  const f = S.ui.reviewFilter && (S.ui.reviewFilter === 'all' || S.ui.reviewFilter === 'cancelled' || REVIEW[S.ui.reviewFilter]) ? S.ui.reviewFilter : 'all';
   const names = displayNames();
-  return `<div class="row" style="margin-bottom:12px">${filt.map(([k, l]) => `<button class="btn sm ${f === k ? 'yellow' : ''}" data-action="review-filter" data-f="${k}">${l}</button>`).join('')}</div>
-  ${orders.length ? orders.map((o) => reviewCard(p, o, names, fields)).join('') : `<div class="empty">${f === 'pending' ? '沒有待審核的登記 🎉' : '沒有資料'}</div>`}`;
+  const sel = S.ui.sel || (S.ui.sel = new Set());
+  const live = S.cur.orders.filter((o) => !o.cancelled);
+  const cancelled = S.cur.orders.filter((o) => o.cancelled);
+  const shown = (o) => (o.items || []).filter((it) => f === 'all' || itemStatus(o, it).s === f);
+  let orders = f === 'cancelled' ? cancelled : live.filter((o) => shown(o).length || (f === 'all' && Array.isArray(o.prevItems)));
+  orders = [...orders].sort((a, b) => (a.createdAt || a.updatedAt || 0) - (b.createdAt || b.updatedAt || 0));
+  const visible = new Set(orders.flatMap((o) => (o.cancelled ? [] : shown(o)).map((it) => selKey(o, it))));
+  [...sel].forEach((k) => { if (!visible.has(k)) sel.delete(k); });
+  const count = (st) => live.reduce((n, o) => n + (o.items || []).filter((it) => st === 'all' || itemStatus(o, it).s === st).length, 0);
+  const filters = [['all', '全部'], ...STAGES, ...(cancelled.length ? [['cancelled', '客人取消']] : [])];
+  const allOn = visible.size > 0 && [...visible].every((k) => sel.has(k));
+  return `<div class="row" style="margin-bottom:10px">${filters.map(([k, l]) => `<button class="btn sm ${f === k ? 'yellow' : ''}" data-action="review-filter" data-f="${k}">${l}（${k === 'cancelled' ? cancelled.length : count(k)}）</button>`).join('')}</div>
+  ${visible.size ? `<label class="sel-all"><input type="checkbox" data-change="sel-all" ${allOn ? 'checked' : ''}> 全選這裡的 ${visible.size} 項</label>` : ''}
+  ${orders.length ? orders.map((o) => reviewCard(p, o, names, fields, f === 'cancelled' ? (o.items || []) : shown(o), sel)).join('') : `<div class="empty">${f === 'pending' ? '沒有「已登記」的項目了 🎉' : '沒有資料'}</div>`}
+  ${sel.size ? `<div class="bulk-bar" role="region" aria-label="批次修改狀態">
+    <b>已選 ${sel.size} 項</b>
+    <select class="in" id="bulk-status" aria-label="改成哪個狀態">${STAGES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
+    <button class="btn primary" data-action="bulk-apply">套用</button>
+    <button class="btn ghost sm" data-action="bulk-clear">取消選取</button>
+  </div><div style="height:90px"></div>` : ''}`;
 }
 // 一個欄位的值，轉成看得懂的文字（比對修改前後用）
 function valueText(p, f, values) {
@@ -741,16 +760,18 @@ function diffFields(p, fields, before, after) {
 const prevStatusText = (prevReview, item) => {
   if (!prevReview) return '';
   const st = itemStatus({ review: prevReview }, item);
-  return `<span class="muted small">原本：${st.s === 'rejected' ? `被拒絕${st.reason ? `（${esc(st.reason)}）` : ''}` : REVIEW[st.s]}</span>`;
+  return `<span class="muted small">原本：${st.s === 'rejected' ? `已拒絕${st.reason ? `（${esc(st.reason)}）` : ''}` : REVIEW[st.s]}</span>`;
 };
-function reviewCard(p, o, names, fields) {
+function reviewCard(p, o, names, fields, shownItems = o.items || [], sel = new Set()) {
   const edited = Array.isArray(o.prevItems);
   const prevMap = new Map((o.prevItems || []).map((it) => [it.id, it]));
   const nowIds = new Set((o.items || []).map((it) => it.id));
   const removed = (o.prevItems || []).filter((it) => !nowIds.has(it.id));
   const oid = esc(o.id);
-  const head = `<div class="row between"><div><b style="font-size:18px">${esc(names[o.id])}</b> <span class="muted small">・${o.items?.length || 0} 項・最後編輯 ${fmtTime(o.updatedAt)}</span>${orderExtras(p, o, false)}</div>
-      ${o.review?.order === 'rejected' ? `<span class="chip rejected">✕ 整筆拒絕</span>` : ''}</div>`;
+  const keys = o.cancelled ? [] : shownItems.map((it) => selKey(o, it));
+  const nSel = keys.filter((k) => sel.has(k)).length;
+  const head = `<div class="row between"><div>${o.cancelled ? '' : `<label class="sel-order"><input type="checkbox" data-change="sel-order" data-keys="${esc(keys.join(','))}" ${nSel && nSel === keys.length ? 'checked' : ''} aria-label="勾選 ${esc(names[o.id])} 的全部項目"></label>`}<b style="font-size:18px">${esc(names[o.id])}</b> <span class="muted small">・${o.items?.length || 0} 項・最後編輯 ${fmtTime(o.updatedAt)}</span>${orderExtras(p, o, false)}</div>
+      </div>`;
 
   if (o.cancelled) {
     return `<article class="card order cancelled-card">
@@ -768,20 +789,17 @@ function reviewCard(p, o, names, fields) {
 
   return `<article class="card order">
     ${head}
-    ${edited ? `<div class="edit-note">✏️ 客人在 ${fmtTime(o.editedAt || o.updatedAt)} <b>修改過</b>這筆登記，請重新審核（下面標出修改前後的差異）</div>` : ''}
-    ${o.review?.order === 'rejected' && o.review.orderReason ? `<div class="reason">整筆拒絕原因：${esc(o.review.orderReason)}</div>` : ''}
-    <div class="order-items" style="margin-top:8px">${(o.items || []).map((it) => {
+    ${edited ? `<div class="edit-note">✏️ 客人在 ${fmtTime(o.editedAt || o.updatedAt)} <b>修改過</b>這筆登記（下面標出修改前後的差異，改任何狀態後提示就會消失）</div>` : ''}
+    <div class="order-items" style="margin-top:8px">${shownItems.map((it) => {
       const s = itemStatus(o, it);
       const before = prevMap.get(it.id);
       const tag = !edited ? '' : !before ? '<span class="chip tag-new">＋ 新增</span>' : diffFields(p, fields, before, it) ? '<span class="chip tag-edit">✏️ 有修改</span>' : '';
-      return `<div>
-        <div class="row between" style="align-items:flex-start"><b>${itemName(it, s)} ${tag}</b>${statusChip(s)}</div>
+      const k = selKey(o, it);
+      return `<div class="rv-line ${sel.has(k) ? 'on' : ''}">
+        <div class="row between" style="align-items:flex-start"><label class="sel-item"><input type="checkbox" data-change="sel-item" data-key="${esc(k)}" ${sel.has(k) ? 'checked' : ''}> <b>${itemName(it, s)} ${tag}</b></label>${statusChip(s)}</div>
         <div class="fields">${itemSummary(p, it, fields)}</div>
         ${before ? `<div class="fields">${diffFields(p, fields, before, it)}</div>${diffFields(p, fields, before, it) ? prevStatusText(o.prevReview, it) : ''}` : ''}
-        <div class="row" style="margin-top:6px">
-          <button class="btn sm green" data-action="rv-item" data-oid="${oid}" data-iid="${esc(it.id)}" data-s="approved">通過</button>
-          <button class="btn sm" data-action="rv-item" data-oid="${oid}" data-iid="${esc(it.id)}" data-s="rejected">拒絕</button>
-        </div></div>`;
+        </div>`;
     }).join('')}
     ${removed.map((it) => `<div class="removed-item">
         <div class="row between" style="align-items:flex-start"><b class="struck">${esc(productNameOf(it))}</b><span class="chip tag-del">🗑 客人刪除</span></div>
@@ -790,9 +808,6 @@ function reviewCard(p, o, names, fields) {
       </div>`).join('')}
     </div>
     <div class="row" style="border-top:var(--line) solid var(--ink);padding-top:10px;margin-top:4px">
-      <button class="btn sm green" data-action="rv-order" data-oid="${oid}" data-s="approved">整筆通過</button>
-      <button class="btn sm primary" data-action="rv-order" data-oid="${oid}" data-s="rejected">整筆拒絕</button>
-      ${o.review ? `<button class="btn sm ghost" data-action="rv-reset" data-oid="${oid}">重設為待審核</button>` : ''}
       <button class="btn sm water" data-action="owner-edit" data-oid="${oid}">✏️ 修改內容</button>
       <span class="grow"></span>
       <button class="btn sm ghost" data-action="rv-delete" data-oid="${oid}">刪除</button>
@@ -815,7 +830,7 @@ function tabForm(p) {
     <div class="card stack">${orderFieldsOf(p).map((f) => orderInput(f, S.ui.orderValues[f.id] ?? '')).join('')}</div>
     ${regTable(p, fields, counts)}
     <button type="submit" class="btn primary block" style="min-height:52px;font-size:18px">送出登記</button>
-    <p class="small muted center" style="margin:0">送出後需等賣家審核，審核結果會顯示在「登記總覽」。</p>
+    <p class="small muted center" style="margin:0">送出後可以在「登記總覽」看到每一項的進度（已登記、已代買、已下單、已出貨）。</p>
   </form>`;
 }
 function orderInput(f, v, ro = false) {
@@ -1002,7 +1017,7 @@ function openOwnerEdit(oid) {
   const fields = fieldsOf(p);
   openModal(`<h2>✏️ 修改「${esc(o.buyerName)}」的登記</h2>
     <form id="reg-form" class="stack" novalidate data-owner-edit="1">
-      <p class="small muted" style="margin:0">賣家修改：不會更新「最後編輯」時間，已審核的結果會保留；新加的項目會是「待審核」。</p>
+      <p class="small muted" style="margin:0">賣家修改：不會更新「最後編輯」時間，每一項原本的狀態會保留；新加的項目會是「已登記」。</p>
       <div class="stack">${orderFieldsOf(p).map((f) => orderInput(f, S.ui.orderValues[f.id] ?? '')).join('')}</div>
       ${regTable(p, fields, countsByProduct(oid))}
       <div class="row" style="justify-content:flex-end">
@@ -1034,12 +1049,12 @@ async function saveOwnerEdit() {
     items, // 注意：不改 updatedAt，「最後編輯」時間維持客人原本的
   };
   if (o.review) {
-    // 把原本的審核結果逐項寫下來（整筆通過／拒絕也拆成每一項），新加的項目就會是待審核
+    // 把原本每一項的狀態寫下來，新加的項目就會是「已登記」
     const per = {};
     for (const it of o.items || []) {
       if (!keep.has(it.id)) continue;
       const st = itemStatus(o, it);
-      if (st.s !== 'pending') per[it.id] = st.s === 'rejected' ? { status: 'rejected', reason: st.reason || '' } : { status: 'approved' };
+      if (st.s !== 'pending') per[it.id] = st.s === 'rejected' ? { status: 'rejected', reason: st.reason || '' } : { status: st.s };
     }
     patch.review = { order: null, orderReason: '', items: per, at: o.review.at || Date.now() };
   }
@@ -1077,7 +1092,7 @@ async function submitForm() {
   const btn = $('#reg-form [type=submit]'); if (btn) btn.disabled = true;
   try {
     await S.store.createOrder(p.id, { buyerName: name, orderValues, items, createdAt: now, updatedAt: now });
-    if (!showSubmitPopup(p)) toast('登記成功！等賣家審核喔');
+    if (!showSubmitPopup(p)) toast("登記成功！可以在登記總覽看進度");
     S.ui.rows = null;
     go(`#/p/${p.id}/overview`);
   } catch { if (btn) btn.disabled = false; }
@@ -1117,7 +1132,7 @@ function rankCell(alloc, o, it, st) {
   if (!a) return '';
   return [a.mainRank ? `<span class="rank-main">正取第 ${a.mainRank} 位</span>` : '', a.waitRank ? `<span class="rank-wait">備取第 ${a.waitRank} 位</span>` : ''].filter(Boolean).join('<br>');
 }
-const OV_FILTERS = [['all', '全部'], ['pending', '待審核'], ['approved', '已通過'], ['rejected', '被拒絕']];
+const OV_FILTERS = [['all', '全部'], ...STAGES];
 function regOverview(p) {
   const fields = fieldsOf(p);
   const ms = mainSelect(fields), qf = qtyFieldOf(fields), amtF = fields.find((f) => f.type === 'amount');
@@ -1384,7 +1399,7 @@ const actions = {
   },
 
   'fields-seg': (el) => { S.ui.fieldsSeg = el.dataset.seg; render(true); },
-  'review-filter': (el) => { S.ui.reviewFilter = el.dataset.f; render(true); },
+  'review-filter': (el) => { S.ui.reviewFilter = el.dataset.f; S.ui.sel = new Set(); render(true); },
   'fd-add': (el) => {
     const g = el.dataset.g;
     const type = $(`#fd-new-type-${g}`).value;
@@ -1410,31 +1425,38 @@ const actions = {
     S.ui.fieldsDirty = false; S.ui.fieldsDraft = null; S.ui.orderDraft = null; toast('欄位設定已儲存 ✓'); render(true);
   },
 
-  async 'rv-item'(el) {
-    const o = S.cur.orders.find((x) => x.id === el.dataset.oid);
+  'bulk-clear': () => { S.ui.sel = new Set(); render(true); },
+  async 'bulk-apply'() {
+    const st = $('#bulk-status').value;
+    const keys = [...(S.ui.sel || [])];
+    if (!keys.length) return;
     let reason = '';
-    if (el.dataset.s === 'rejected') { reason = await askText('不通過的原因（客人看得到）', { placeholder: '例如：已售完、超過限購數量…', okText: '確定拒絕' }); if (reason === null) return; }
-    const r = o.review ? JSON.parse(JSON.stringify(o.review)) : { order: null, orderReason: '', items: {} };
-    r.items = r.items || {};
-    if (r.order === 'rejected') { // 原本整筆拒絕 → 改成逐項
-      for (const it of o.items) r.items[it.id] = { status: 'rejected', reason: r.orderReason || '' };
-      r.order = null; r.orderReason = '';
-    } else if (r.order === 'approved') {
-      for (const it of o.items) if (!r.items[it.id]) r.items[it.id] = { status: 'approved' };
-      r.order = null;
+    if (st === 'rejected') {
+      reason = await askText(keys.length > 1 ? `這 ${keys.length} 項的拒絕理由（會套用到全部，客人看得到）` : '拒絕理由（客人看得到）', { placeholder: '例如：已售完、商品體積過大…', okText: '確定拒絕' });
+      if (reason === null) return;
+      reason = reason.trim();
     }
-    r.items[el.dataset.iid] = el.dataset.s === 'rejected' ? { status: 'rejected', reason: reason.trim() } : { status: 'approved' };
-    r.at = Date.now();
-    const done = (o.items || []).every((it) => itemStatus({ review: r }, it).s !== 'pending');
-    await S.store.setReview(S.cur.pid, o.id, r, done);
+    const byOrder = {};
+    keys.forEach((k) => { const [oid, iid] = k.split('/'); (byOrder[oid] = byOrder[oid] || []).push(iid); });
+    await Promise.all(Object.entries(byOrder).map(([oid, iids]) => {
+      const o = S.cur.orders.find((x) => x.id === oid);
+      if (!o) return null;
+      // 先把每一項目前的狀態寫清楚（舊的「整筆通過／拒絕」也拆成每一項），再改勾選的項目
+      const per = {};
+      for (const it of o.items || []) {
+        const cur = itemStatus(o, it);
+        if (cur.s !== 'pending') per[it.id] = cur.s === 'rejected' ? { status: 'rejected', reason: cur.reason || '' } : { status: cur.s };
+      }
+      iids.forEach((iid) => {
+        if (st === 'pending') delete per[iid];
+        else per[iid] = st === 'rejected' ? { status: 'rejected', reason } : { status: st };
+      });
+      return S.store.setReview(S.cur.pid, oid, { order: null, orderReason: '', items: per, at: Date.now() }, true);
+    }));
+    S.ui.sel = new Set();
+    toast(`已把 ${keys.length} 項改成「${REVIEW[st]}」✓`);
+    render(true);
   },
-  async 'rv-order'(el) {
-    let reason = '';
-    if (el.dataset.s === 'rejected') { reason = await askText('整筆不通過的原因（客人看得到）', { placeholder: '例如：未依規定付款…', okText: '確定拒絕' }); if (reason === null) return; }
-    await S.store.setReview(S.cur.pid, el.dataset.oid, { order: el.dataset.s, orderReason: reason.trim(), items: {}, at: Date.now() }, true);
-    toast(el.dataset.s === 'approved' ? '整筆通過 ✓' : '已整筆拒絕');
-  },
-  async 'rv-reset'(el) { await S.store.clearReview(S.cur.pid, el.dataset.oid); },
   async 'rv-delete'(el) {
     if (!(await askConfirm('刪除這筆登記？無法復原。', '刪除'))) return;
     await S.store.deleteOrder(S.cur.pid, el.dataset.oid);
@@ -1476,6 +1498,17 @@ const actions = {
 const changes = {
   async 'project-status'(el) { await S.store.updateProject(el.dataset.pid, { status: el.value, updatedAt: Date.now() }); toast(`已改為「${STATUS[el.value].label}」`); },
   'rate-preview': () => { $('#rate-preview').innerHTML = ratePreview($('#pj-cur').value, $('#pj-rate').value); },
+  'sel-item': (el) => { const sel = S.ui.sel || (S.ui.sel = new Set()); el.checked ? sel.add(el.dataset.key) : sel.delete(el.dataset.key); render(true); },
+  'sel-order': (el) => {
+    const sel = S.ui.sel || (S.ui.sel = new Set());
+    el.dataset.keys.split(',').filter(Boolean).forEach((k) => (el.checked ? sel.add(k) : sel.delete(k)));
+    render(true);
+  },
+  'sel-all': (el) => {
+    const sel = S.ui.sel || (S.ui.sel = new Set());
+    $$('[data-change="sel-item"]').forEach((c) => (el.checked ? sel.add(c.dataset.key) : sel.delete(c.dataset.key)));
+    render(true);
+  },
   'sort': (el) => { S.ui.sort = el.value; render(true); },
   'row-calc': (el) => updateRowCalc(el.closest('.item-row')),
   'fd': (el) => {

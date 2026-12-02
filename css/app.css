@@ -318,3 +318,24 @@ button.rt-thumb { cursor: zoom-in; }
   .pick-stock { font-size: 11px; line-height: 1.25; }
   .modal.sheet { padding: 14px 12px 20px; }
 }
+
+/* ============ 訂單進度狀態 ============ */
+.chip.pending { background: var(--paper-2); }      /* 已登記 */
+.chip.bought { background: var(--water); }         /* 已代買 */
+.chip.ordered { background: var(--yellow); }       /* 已下單 */
+.chip.shipped { background: var(--green); }        /* 已出貨 */
+
+/* 審核：勾選 */
+.sel-all { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; margin-bottom: 10px; cursor: pointer; }
+.sel-order { display: inline-flex; vertical-align: middle; margin-right: 8px; cursor: pointer; }
+.sel-item { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; flex: 1; min-width: 0; }
+.sel-all input, .sel-order input, .sel-item input { width: 22px; height: 22px; accent-color: #E07F6E; flex: none; margin: 2px 0 0; cursor: pointer; }
+.rv-line { border-radius: var(--r-sm); padding-left: 6px !important; padding-right: 6px !important; }
+.rv-line.on { background: var(--coral-pale); }
+.bulk-bar {
+  position: fixed; left: 10px; right: 10px; bottom: 14px; margin: 0 auto; max-width: 640px; z-index: 70;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: var(--paper); border: var(--line) solid var(--ink); border-radius: var(--r-lg); box-shadow: var(--shadow); padding: 10px 14px;
+}
+.bulk-bar select.in { width: auto; flex: 1; min-width: 120px; }
+body:has(.bulk-bar) .toast { bottom: 128px; }
