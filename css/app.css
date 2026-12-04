@@ -339,3 +339,5 @@ button.rt-thumb { cursor: zoom-in; }
 }
 .bulk-bar select.in { width: auto; flex: 1; min-width: 120px; }
 body:has(.bulk-bar) .toast { bottom: 128px; }
+.thumb.zoomable { padding: 0; cursor: zoom-in; font: inherit; }
+.thumb.zoomable:hover { box-shadow: var(--shadow-sm); }

@@ -444,6 +444,12 @@ function infoBlock(p) {
 }
 
 // ===== 賣家：商品清單 =====
+// 商品小圖：有圖片時點一下可以放大
+function productThumb(pr, lazy = false) {
+  const img = safeImg(pr.image);
+  if (!img) return '<div class="thumb">🛍️</div>';
+  return `<button type="button" class="thumb zoomable" data-action="zoom-img" data-src="${esc(img)}" data-name="${esc(pr.name)}" aria-label="放大看 ${esc(pr.name)}"><img src="${esc(img)}" alt="" ${lazy ? 'loading="lazy"' : ''}></button>`;
+}
 function tabProducts(p) {
   const code = p.currency || 'JPY';
   const cover = p.cover || {};
@@ -471,7 +477,7 @@ function tabProducts(p) {
       <label class="f"><span>說明文字</span><textarea class="in" id="pj-pop-text" placeholder="例如：登記完成！請加入 LINE 群組，之後會在群組通知下單與付款～">${esc(p.popup?.text)}</textarea></label>
       <label class="f"><span>LINE 群組邀請連結（非必填）</span><input class="in" id="pj-pop-link" inputmode="url" placeholder="https://line.me/R/ti/g/…" value="${esc(p.popup?.link)}"></label>
       <div class="row">
-        <div class="thumb">${safeImg(p.popup?.qr) ? `<img src="${esc(p.popup.qr)}" alt="QR code" style="object-fit:contain;background:#fff">` : '<span class="small muted">QR</span>'}</div>
+        ${safeImg(p.popup?.qr) ? `<button type="button" class="thumb zoomable" data-action="zoom-img" data-src="${esc(p.popup.qr)}" data-name="LINE 群組 QR Code" aria-label="放大看 QR Code"><img src="${esc(p.popup.qr)}" alt="QR code" style="object-fit:contain;background:#fff"></button>` : '<div class="thumb"><span class="small muted">QR</span></div>'}
         <div class="stack grow">
           <div class="row"><button class="btn sm" data-action="qr-upload">📷 上傳 QR Code</button><button class="btn sm" data-action="qr-paste">📋 貼上</button></div>
           ${p.popup?.qr ? '<button class="btn sm ghost" data-action="qr-clear">移除 QR Code</button>' : ''}
@@ -490,7 +496,7 @@ function tabProducts(p) {
   ${list.length ? list.map((pr, i) => {
     const s = stockInfo(pr, counts);
     return `<article class="card prod">
-      <div class="thumb">${safeImg(pr.image) ? `<img src="${esc(pr.image)}" alt="">` : '🛍️'}</div>
+      ${productThumb(pr)}
       <div class="stack" style="min-width:0">
         <div><h4>${esc(pr.name)}</h4>
           <div class="price">${fmtTWD(twdOf(pr, p))} <span class="muted small">（${fmtFX(pr.foreignPrice, code)}）</span></div></div>
@@ -1233,7 +1239,7 @@ function productOverview(p) {
     const main = Math.min(s.used, s.qty), wait = Math.min(s.waitUsed, s.wl);
     const total = Math.max(1, s.qty + (s.wl === Infinity ? wait : s.wl));
     return `<article class="card prod">
-      <div class="thumb">${safeImg(pr.image) ? `<img src="${esc(pr.image)}" alt="" loading="lazy">` : '🛍️'}</div>
+      ${productThumb(pr, true)}
       <div style="min-width:0">
         <h4>${esc(pr.name)}</h4>
         <div class="price">${fmtTWD(twdOf(pr, p))} <span class="muted small">（${fmtFX(pr.foreignPrice, code)}）</span></div>
@@ -1488,7 +1494,7 @@ const actions = {
   'ov-filter': (el) => { S.ui.ovFilter = el.dataset.f; render(true); },
 
   'zoom-img': (el) => S.ui.ownerEdit ? null : openModal(`<h2>${esc(el.dataset.name)}</h2>
-    <img src="${esc(el.dataset.src)}" alt="${esc(el.dataset.name)}" style="width:100%;max-height:60vh;object-fit:contain;border:var(--line) solid var(--ink);border-radius:var(--r-md);background:#fff">
+    <img src="${esc(el.dataset.src)}" alt="${esc(el.dataset.name)}" style="width:100%;max-height:72vh;object-fit:contain;border:var(--line) solid var(--ink);border-radius:var(--r-md);background:#fff">
     <button class="btn primary block" style="margin-top:12px" data-action="modal-cancel">關閉</button>`),
   'modal-bg': (el, e) => { if (e.target === el) closeModal(null); },
   'modal-cancel': () => closeModal(null),
