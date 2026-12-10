@@ -341,7 +341,8 @@ button.rt-thumb { cursor: zoom-in; }
 body:has(.bulk-bar) .toast { bottom: 128px; }
 .thumb.zoomable { padding: 0; cursor: zoom-in; font: inherit; }
 .thumb.zoomable:hover { box-shadow: var(--shadow-sm); }
-.ov-table .order-total { margin-top: 4px; font-weight: 700; font-size: 14px; color: var(--ink); background: var(--yellow); border: 2px solid var(--ink); border-radius: 99px; padding: 0 8px; display: inline-block; }
+/* 合計：放在時間下面，純文字 */
+.ov-table .order-total { display: block; margin-top: 4px; font-size: 14px; color: var(--ink); }
 /* 合併的格子（登記人、時間）不要跟著「已拒絕」那列變粉紅 */
 .ov-table tr.row-rej td.name-cell, .ov-table tr.row-rej td.time-cell, .ov-table tr.row-rej td[rowspan] { background: var(--paper) !important; }
 .ov-table tr.g-odd.row-rej td.name-cell, .ov-table tr.g-odd.row-rej td.time-cell, .ov-table tr.g-odd.row-rej td[rowspan] { background: #FBF6EC !important; }
