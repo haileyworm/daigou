@@ -346,3 +346,9 @@ body:has(.bulk-bar) .toast { bottom: 128px; }
 /* 合併的格子（登記人、時間）不要跟著「已拒絕」那列變粉紅 */
 .ov-table tr.row-rej td.name-cell, .ov-table tr.row-rej td.time-cell, .ov-table tr.row-rej td[rowspan] { background: var(--paper) !important; }
 .ov-table tr.g-odd.row-rej td.name-cell, .ov-table tr.g-odd.row-rej td.time-cell, .ov-table tr.g-odd.row-rej td[rowspan] { background: #FBF6EC !important; }
+
+/* 賣家：右上角的全部總額 */
+.grand-total { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; background: var(--yellow); border: var(--line) solid var(--ink); border-radius: var(--r-md); box-shadow: var(--shadow-sm); padding: 6px 12px; }
+.grand-total .gt-label { font-size: 12px; font-weight: 700; }
+.grand-total .gt-twd { font-size: 20px; font-weight: 700; }
+.grand-total .gt-fx { font-size: 13px; }

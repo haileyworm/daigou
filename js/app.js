@@ -416,7 +416,8 @@ function viewProject(r) {
 
   const st = STATUS[p.status || 'open'];
   const head = `<div class="p-head">
-    <div class="row" style="margin-bottom:6px"><span class="chip ${st.cls}">${st.label}</span>${p.hidden ? '<span class="chip hidden-chip">不公開</span>' : ''}</div>
+    <div class="row" style="margin-bottom:6px;align-items:flex-start"><span class="chip ${st.cls}">${st.label}</span>${p.hidden ? '<span class="chip hidden-chip">不公開</span>' : ''}
+      ${owner ? `<span class="grow"></span>${grandTotalBox(p)}` : ''}</div>
     <h1>${esc(p.title || '未命名代購')}</h1>
     ${tab === 'products' ? '' : `<div style="margin-top:12px">${infoBlock(p)}</div>`}
   </div>
@@ -431,6 +432,25 @@ function viewProject(r) {
   return { html: `${head}<div class="page">${body}</div>`, tab, seg };
 }
 
+// 賣家用：這個代購所有登記的總額（被拒絕、客人取消的不算）
+function grandTotalBox(p) {
+  let twd = 0, fx = 0, n = 0;
+  for (const o of S.cur.orders) {
+    if (o.cancelled) continue;
+    for (const it of o.items || []) {
+      if (itemStatus(o, it).s === 'rejected') continue;
+      const pr = productById(it.productId);
+      twd += itemAmount(p, it);
+      fx += pr ? num(pr.foreignPrice) * (num(it.qty) || 1) : 0;
+      n += num(it.qty) || 1;
+    }
+  }
+  return `<div class="grand-total" title="不含已拒絕、客人取消的項目">
+    <span class="gt-label">全部總額・${n} 件</span>
+    <span class="gt-twd">${fmtTWD(twd)}</span>
+    <span class="gt-fx">${fmtFX(fx, p.currency || 'JPY')}</span>
+  </div>`;
+}
 function infoBlock(p) {
   const [code, cname] = cur(p.currency || 'JPY');
   return `<section class="card stack">
