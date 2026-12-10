@@ -1132,6 +1132,13 @@ function qtyCell(alloc, o, it, st) {
   const q = num(it.qty) || 1;
   return st.s === 'rejected' ? `<s class="muted">${q}</s>` : `<b>${q}</b>`;
 }
+// 一項的台幣金額（有金額欄就用金額欄的算法，沒有就用 台幣單價 × 數量）
+function itemAmount(p, it) {
+  const amtF = fieldsOf(p).find((f) => f.type === 'amount');
+  if (amtF) return amountFor(p, amtF, it.values || {});
+  const pr = productById(it.productId);
+  return pr ? twdOf(pr, p) * (num(it.qty) || 1) : 0;
+}
 function rankCell(alloc, o, it, st) {
   if (st.s === 'rejected') return '<span class="muted">—</span>';
   const a = alloc[`${o.id}/${it.id}`];
@@ -1168,6 +1175,9 @@ function regOverview(p) {
     r.run = r.first ? i : rows[i - 1].run;
     runLen.set(r.run, (runLen.get(r.run) || 0) + 1);
   });
+  // 合計：只加「目前畫面上有顯示」的項目（被拒絕的不算）
+  const runTotal = new Map();
+  rows.forEach((r) => { if (r.st.s !== 'rejected') runTotal.set(r.run, (runTotal.get(r.run) || 0) + itemAmount(p, r.it)); });
   let g = -1;
   const body = rows.map((r) => {
     const { o, it, st } = r;
@@ -1185,7 +1195,7 @@ function regOverview(p) {
       ${amtF ? `<td class="num nowrap">${st.s === 'rejected' ? `<s class="muted">${fmtTWD(amountFor(p, amtF, it.values || {}))}</s>` : fmtTWD(amountFor(p, amtF, it.values || {}))}</td>` : ''}
       ${extraItemCols.map((f) => `<td>${esc(valueText(p, f, it.values))}</td>`).join('')}
       <td>${statusChip(st)}</td>
-      ${r.first ? `<td class="nowrap muted small"${rs}>${fmtTime(o.updatedAt)}</td>` : ''}
+      ${r.first ? `<td class="nowrap time-cell"${rs}><span class="muted small">${fmtTime(o.updatedAt)}</span><div class="order-total">合計 ${fmtTWD(runTotal.get(r.run) || 0)}</div></td>` : ''}
       ${showAct && r.first ? `<td class="nowrap"${rs}><button class="btn sm water" data-action="owner-edit" data-oid="${esc(o.id)}">✏️ 修改</button></td>` : ''}
     </tr>`;
   }).join('');
@@ -1230,10 +1240,21 @@ const inForm = (pid) => {
 };
 function productOverview(p) {
   const counts = countsByProduct();
-  const list = sortedProducts();
+  const base = sortedProducts();
+  // 排序：正常＝商品清單的順序；已登記＝登記數量多的在前面（一樣多就照正常順序）
+  const sortBy = S.ui.shopSort === 'reg' ? 'reg' : 'normal';
+  const list = sortBy === 'reg'
+    ? base.map((pr, i) => ({ pr, i, n: counts[pr.id] || 0 })).sort((a, b) => b.n - a.n || a.i - b.i).map((x) => x.pr)
+    : base;
   const code = p.currency || 'JPY';
-  const cta = !isOwner() && p.status === 'open' && list.length
-    ? `<div class="row between" style="margin-bottom:12px"><span class="muted small">共 ${list.length} 項商品</span><a class="btn primary" href="#/p/${esc(p.id)}/form">📝 我要登記</a></div>` : '';
+  const cta = list.length ? `<div class="row between" style="margin-bottom:12px">
+      <div class="row"><span class="muted small">共 ${list.length} 項商品</span>
+        <select class="in" style="width:auto;min-height:40px" data-change="shop-sort" aria-label="商品排序">
+          <option value="normal" ${sortBy === 'normal' ? 'selected' : ''}>排序：正常</option>
+          <option value="reg" ${sortBy === 'reg' ? 'selected' : ''}>排序：已登記（多→少）</option>
+        </select></div>
+      ${!isOwner() && p.status === 'open' ? `<a class="btn primary" href="#/p/${esc(p.id)}/form">📝 我要登記</a>` : ''}
+    </div>` : '';
   return cta + (list.length ? list.map((pr) => {
     const s = stockInfo(pr, counts);
     const main = Math.min(s.used, s.qty), wait = Math.min(s.waitUsed, s.wl);
@@ -1515,6 +1536,7 @@ const changes = {
     $$('[data-change="sel-item"]').forEach((c) => (el.checked ? sel.add(c.dataset.key) : sel.delete(c.dataset.key)));
     render(true);
   },
+  'shop-sort': (el) => { S.ui.shopSort = el.value; render(true); },
   'sort': (el) => { S.ui.sort = el.value; render(true); },
   'row-calc': (el) => updateRowCalc(el.closest('.item-row')),
   'fd': (el) => {
