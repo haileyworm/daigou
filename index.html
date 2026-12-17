@@ -7,6 +7,14 @@
   <meta name="description" content="蟲蟲對對碰許願清單：看商品、填登記。">
   <meta name="theme-color" content="#FFFCF6">
 
+  <!-- 加到主畫面當 App 用（PWA） -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="許願清單">
+
   <!-- LINE / Facebook 分享預覽（網址請改成你自己的 GitHub Pages 網址，見 README 步驟 6） -->
   <meta property="og:type" content="website">
   <meta property="og:title" content="蟲蟲對對碰許願清單">
@@ -21,8 +29,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Huninn&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=20261210e">
-  <link rel="stylesheet" href="css/app.css?v=20261210e">
+  <link rel="stylesheet" href="css/theme.css?v=20261217a">
+  <link rel="stylesheet" href="css/app.css?v=20261217a">
 </head>
 <body>
   <header class="topbar">
@@ -100,6 +108,10 @@
 
   <div id="layer"></div>
   <!-- ?v= 是版本號：每次更新程式就改一下，強迫瀏覽器抓新檔 -->
-  <script type="module" src="js/app.js?v=20261210e"></script>
+  <script type="module" src="js/app.js?v=20261217a"></script>
+  <script>
+    // 註冊 sw.js：讓網站可以加到主畫面、沒網路也打得開
+    if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  </script>
 </body>
 </html>

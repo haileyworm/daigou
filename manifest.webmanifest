@@ -1,0 +1,15 @@
+{
+  "name": "蟲蟲對對碰許願清單",
+  "short_name": "許願清單",
+  "description": "蟲蟲對對碰的代購許願清單：看商品、填登記、看進度。",
+  "lang": "zh-Hant",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FFFCF6",
+  "theme_color": "#FFFCF6",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
